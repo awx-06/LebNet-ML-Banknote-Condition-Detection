@@ -1,0 +1,20 @@
+# Generated data. All of it is reproducible from the scripts - see README run
+# order - and none of it belongs in git.
+
+# source datasets (Meshram, Kaggle); ~10 GB, redistribute by link
+data/
+# generated training sets, ~826 MB
+synth/
+# rectified note crops, ~114 MB
+crops/
+# model weights, ~45 MB each
+runs/
+
+__pycache__/
+*.pyc
+*.tmp
+
+# KEEP (deliberately not ignored):
+#   hand_labels.csv     220 + 200 human labels - expensive, not reproducible
+#   split_manifest.json the disjoint split, needed to reproduce exactly
+#   figs/               report figures and the confound/results JSON

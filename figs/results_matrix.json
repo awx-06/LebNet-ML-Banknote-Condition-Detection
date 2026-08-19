@@ -1,0 +1,58 @@
+{
+ "clean_usd_base": {
+  "INR": {
+   "n": 220,
+   "spearman": -0.045704261320816654,
+   "p": 0.5000605772925277,
+   "mean_pred": 0.3499151267449964,
+   "auroc_within": 0.40623700623700626,
+   "n_low": 37,
+   "n_high": 130,
+   "by_score": {
+    "1": 0.3946,
+    "2": 0.396,
+    "3": 0.3438,
+    "4": 0.298,
+    "5": 0.3749
+   }
+  },
+  "cross_inr_CONFOUNDED": {
+   "auroc_all": 0.5184043229497775,
+   "n_clean": 143,
+   "n_damaged": 220,
+   "CAVEAT": "confounded by capture AND by base leakage; never quote auroc_all on its own",
+   "auroc_seen_LEAKED": 0.5722175021240442,
+   "auroc_unseen": 0.358459595959596,
+   "n_seen": 107,
+   "n_unseen": 36
+  }
+ },
+ "clean_inr_base_curated": {
+  "INR": {
+   "n": 220,
+   "spearman": 0.063081630398087,
+   "p": 0.3517245274186931,
+   "mean_pred": 0.3840348089367829,
+   "auroc_within": 0.4941787941787942,
+   "n_low": 37,
+   "n_high": 130,
+   "by_score": {
+    "1": 0.3532,
+    "2": 0.4261,
+    "3": 0.3489,
+    "4": 0.3694,
+    "5": 0.4113
+   }
+  },
+  "cross_inr_CONFOUNDED": {
+   "auroc_all": 0.900540368722187,
+   "n_clean": 143,
+   "n_damaged": 220,
+   "CAVEAT": "confounded by capture AND by base leakage; never quote auroc_all on its own",
+   "auroc_seen_LEAKED": 0.9757858963466438,
+   "auroc_unseen": 0.6768939393939394,
+   "n_seen": 107,
+   "n_unseen": 36
+  }
+ }
+}
