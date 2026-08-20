@@ -1,16 +1,9 @@
-"""Phase 0b - the disjoint split. RUN THIS BEFORE GENERATING ANYTHING.
-
-The clean sets do double duty: synthesis base AND the clean half of the
-AUROC eval. If synthetic damage is applied to image #47 and image #47 also
-appears in evaluation, the AUROC is fiction and you will not notice.
-
-This writes a manifest and never touches it again."""
 import sys, json, random
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config import RAW, SPLIT_MANIFEST, IMG_EXTS, SEED, MAX_BASE_IMAGES, MAX_TEST_IMAGES
 
-BASE_FRACTION = 0.70   # 70% become synthesis bases, 30% are held out clean
+BASE_FRACTION = 0.70
 
 
 def list_images(root):
@@ -45,7 +38,6 @@ def main():
         manifest[f"{key}_eval"] = files[:MAX_TEST_IMAGES]
         print(f"{key:12s} {len(files):5d} -> eval {len(manifest[f'{key}_eval']):4d}")
 
-    # hard assertion: no file may appear in more than one split
     seen = {}
     for split, paths in manifest.items():
         for p in paths:

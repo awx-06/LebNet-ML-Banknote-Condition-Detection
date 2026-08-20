@@ -1,28 +1,8 @@
-"""Camera / capture simulation.
-
-This layer matters MORE than the damage layer, and it is the part most
-people skip.
-
-Meshram's real images are phone photos taken in illuminated and dark
-settings against cluttered backgrounds. Your synthetic base is flat-lit
-scans. Without this layer the model learns "even lighting = clean note,
-harsh shadow = damaged note" - a capture artifact that scores beautifully
-on your eval and means nothing.
-
-The damage layer teaches the model what wear looks like.
-The camera layer stops it from learning shortcuts instead.
-
-Applied AFTER damage, in physical order: geometry -> illumination ->
-optics -> sensor -> compression.
-"""
 import cv2
 import numpy as np
 
-from .util import fbm
-
 
 def _perspective(img, rng, strength=0.028):
-    """Small random homography - shot slightly off-axis."""
     h, w = img.shape[:2]
     src = np.array([[0, 0], [w, 0], [w, h], [0, h]], np.float32)
     jitter = strength * min(h, w)
@@ -37,12 +17,7 @@ def _perspective(img, rng, strength=0.028):
 
 
 def _illumination(img, rng):
-    """Smooth brightness field - window light, overhead lamp, phone torch."""
     h, w = img.shape[:2]
-    # A single smooth falloff from a random off-frame light source.
-    # (fbm was used here originally and produced visible streak artifacts
-    # from cubic upsampling of a tiny grid - a plain gradient is both
-    # cheaper and more physically plausible for a single light source.)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     lx = rng.uniform(-0.6, 1.6) * w
     ly = rng.uniform(-0.6, 1.6) * h
@@ -50,14 +25,13 @@ def _illumination(img, rng):
     field = 1.0 - d / (d.max() + 1e-6)
     field = (field - field.min()) / (np.ptp(field) + 1e-6)
 
-    overall = rng.uniform(0.78, 1.12)          # dark room .. bright daylight
-    contrast = rng.uniform(0.08, 0.30)         # how uneven the light is
+    overall = rng.uniform(0.78, 1.12)
+    contrast = rng.uniform(0.08, 0.30)
     gain = overall * (1 - contrast / 2 + contrast * field)
     return np.clip(img * gain[..., None], 0, 1)
 
 
 def _cast_shadow(img, rng):
-    """Soft-edged shadow from a hand or the phone itself."""
     h, w = img.shape[:2]
     mask = np.zeros((h, w), np.float32)
     n_pts = rng.integers(3, 6)
@@ -70,7 +44,6 @@ def _cast_shadow(img, rng):
 
 
 def _white_balance(img, rng):
-    """Indoor tungsten vs daylight vs fluorescent."""
     gains = np.array([rng.uniform(0.945, 1.045),
                       rng.uniform(0.975, 1.025),
                       rng.uniform(0.950, 1.055)], np.float32)
@@ -78,9 +51,9 @@ def _white_balance(img, rng):
 
 
 def _blur(img, rng):
-    if rng.random() < 0.35:                     # defocus
+    if rng.random() < 0.35:
         return cv2.GaussianBlur(img, (0, 0), rng.uniform(0.4, 1.5))
-    if rng.random() < 0.20:                     # motion
+    if rng.random() < 0.20:
         k = int(rng.integers(3, 9))
         ang = rng.uniform(0, np.pi)
         kern = np.zeros((k, k), np.float32)
@@ -93,7 +66,6 @@ def _blur(img, rng):
 
 
 def _sensor_noise(img, rng):
-    """Shot noise scales inversely with brightness - dark photos are grainier."""
     sigma = rng.uniform(0.003, 0.016)
     lum = img.mean(axis=2, keepdims=True)
     scale = sigma * (1.6 - lum)
@@ -101,7 +73,6 @@ def _sensor_noise(img, rng):
 
 
 def _jpeg(img, rng):
-    """Every real photo has been through this at least once."""
     q = int(rng.integers(58, 96))
     u8 = (np.clip(img, 0, 1) * 255).astype(np.uint8)
     ok, enc = cv2.imencode(".jpg", u8, [cv2.IMWRITE_JPEG_QUALITY, q])
@@ -111,9 +82,6 @@ def _jpeg(img, rng):
 
 
 def apply_camera(img, rng, p_shadow=0.25):
-    """Full capture simulation. Independent of damage severity by design -
-    a pristine note and a destroyed one are photographed the same way, so
-    lighting can never be a damage cue."""
     out = _perspective(img, rng)
     out = _illumination(out, rng)
     if rng.random() < p_shadow:

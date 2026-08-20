@@ -1,34 +1,3 @@
-"""Phase 7 - evaluation harness and the transfer matrix.
-
-WHY THE PRIMARY METRIC CHANGED
-------------------------------
-The original design made AUROC(real clean vs real damaged) primary. On this
-data that metric is not trustworthy, and 03b_confound_probe.py says so with a
-number: the damaged INR set is uniformly 1280x768 while the clean INR set runs
-to 4160x2340, so the two are separable from FILE METADATA ALONE, without ever
-looking at a crease. A cross-set AUROC therefore cannot distinguish "detects
-damage" from "recognises which folder this came from".
-
-The fix is to evaluate ENTIRELY WITHIN the Meshram damaged set. That set spans
-the full range on its own - from notes with one soft fold to notes torn clean
-in half - and every image in it is 1280x768 from the same collection. Any
-ranking signal measured inside it cannot be capture confound, because there is
-no capture difference left to exploit.
-
-PRIMARY    Spearman rho between predicted severity and hand severity, over the
-           hand-labelled Meshram crops. Measures DEGREE, which is what the
-           model claims to predict.
-
-SECONDARY  AUROC within the same set: positives are notes hand-scored 4-5,
-           negatives are notes hand-scored 1-2. Same images, same camera, same
-           resolution - so this is a clean detection number.
-
-REPORTED BUT NOT TRUSTED
-           Cross-set AUROC (clean_inr crops vs damaged_inr crops). Printed for
-           continuity with the original design and because hiding it would be
-           worse than showing it, but it must be quoted next to the Probe A
-           confound value, never on its own.
-"""
 import sys, csv, json, argparse
 from pathlib import Path
 import numpy as np
@@ -79,7 +48,6 @@ def score_dir(model, d, dev, limit=None):
 
 
 def read_hand_labels(path):
-    """-> {split: [(Path(dst), severity_0_1, score_1_5), ...]}"""
     p = Path(path)
     if not p.exists():
         return {}
@@ -88,7 +56,7 @@ def read_hand_labels(path):
         for r in csv.DictReader(f):
             if not r.get("score") or not r.get("dst"):
                 continue
-            dst = Path(r["dst"])
+            dst = ROOT / r["dst"]
             if not dst.exists():
                 continue
             s = int(r["score"])
@@ -96,8 +64,7 @@ def read_hand_labels(path):
     return by_split
 
 
-def within_set(model, items, dev, name):
-    """Spearman + within-set AUROC over hand-labelled crops from ONE source."""
+def within_set(model, items, dev):
     if len(items) < 20:
         return None
     files = [i[0] for i in items]
@@ -115,31 +82,12 @@ def within_set(model, items, dev, name):
         s = np.r_[pred[lo], pred[hi]]
         res.update({"auroc_within": float(roc_auc_score(y, s)),
                     "n_low": int(lo.sum()), "n_high": int(hi.sum())})
-    # per-bucket mean prediction: shows monotonicity at a glance
     res["by_score"] = {int(k): round(float(pred[score5 == k].mean()), 4)
                        for k in sorted(set(score5.tolist())) if (score5 == k).any()}
     return res
 
 
 def cross_set_auroc(model, clean_split, damaged_split, dev, base_dir=None):
-    """Cross-set AUROC, DECOMPOSED into leaked / held-out / all.
-
-    This decomposition is a headline result, not bookkeeping. Measured on this
-    data the naive number is 0.901, which reads as a strong success. Split it
-    apart and it evaporates:
-
-        vs clean notes the model TRAINED on   0.976   <- memorisation
-        vs held-out clean notes               0.677   <- still confounded
-        within one collection (see above)     0.494   <- chance, the truth
-
-    The control is that a model trained only on USD, which never saw a single
-    Indian note, scores 0.518 on the same comparison. So the 0.901 is leakage
-    plus provenance, and contains no damage signal at all.
-
-    The leak exists because the clean INR crops do double duty as synthesis
-    bases AND as the clean half of this comparison - exactly the overlap that
-    02_split.py was written to forbid. `base_dir` lets us subtract it out.
-    """
     cd, dd = CROPS / clean_split, CROPS / damaged_split
     if not cd.exists() or not dd.exists():
         return None
@@ -184,11 +132,10 @@ def main():
 
     hand = read_hand_labels(a.labels)
     if not hand:
-        print(f"no usable rows in {a.labels} - run 03c_crop_label.py first")
+        print(f"no usable rows in {a.labels} - run crop_and_label.py first")
     for k, v in hand.items():
         print(f"hand labels: {k:24s} n={len(v)}")
 
-    # which hand-labelled split is the real test set for each currency
     real_sets = [("INR", "damaged_inr_eval"), ("USD", "damaged_usd_eval")]
 
     matrix = {}
@@ -203,7 +150,7 @@ def main():
 
         for cur, split in real_sets:
             items = hand.get(split, [])
-            r = within_set(model, items, dev, split)
+            r = within_set(model, items, dev)
             if r is None:
                 print(f"  real {cur}: fewer than 20 hand labels, skipped")
                 continue
@@ -226,26 +173,18 @@ def main():
             if x.get("auroc_unseen") is not None:
                 parts.append(f"held-out {x['auroc_unseen']:.3f}")
             print(f"  [confounded] cross-set AUROC INR: " + "   ".join(parts))
-            print("     ^ compare against the within-set number above. The gap "
-                  "between them IS the finding.")
+            print("     compare against the within-set number above; the gap "
+                  "between them is the result.")
 
     (FIGS / "results_matrix.json").write_text(json.dumps(matrix, indent=1))
 
     print("\n" + "=" * 68)
-    print("TRANSFER MATRIX - Spearman rho on real notes (primary metric)")
+    print("Transfer matrix, Spearman rho on real notes (primary metric)")
     print(f"{'trained on':<26s}{'real INR':>12s}{'real USD':>12s}")
     for run in matrix:
         i = matrix[run].get("INR", {}).get("spearman")
         u = matrix[run].get("USD", {}).get("spearman")
         print(f"{'synth ' + run:<26s}{fmt(i, 12)}{fmt(u, 12)}")
-    print("""
-Diagonal   in-currency: does synthetic damage transfer to real photos at all?
-Off-diag   cross-currency: a model that never saw this note design still ranks
-           its wear correctly => it learned damage physics, not a template.
-
-Both numbers above are measured WITHIN one collection, so neither can be
-explained by resolution or collector artefacts. State that in the report - it
-is the reason to believe the result.""")
     print(f"\nwritten -> {FIGS / 'results_matrix.json'}")
 
 

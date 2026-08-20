@@ -1,30 +1,31 @@
 # Synthetic-to-Real Transfer for Banknote Condition Assessment
 
-Train a damage-severity regressor entirely on **procedurally generated** wear,
-then measure how well it transfers to **real photographs** it has never seen.
+Can a model learn to score how damaged a banknote is from **synthetic** wear alone,
+and still work on **real photos**?
 
-**Result: it does not transfer.** See [`REPORT.md`](REPORT.md).
+Short answer: no. The full write-up is in [`report_latex.pdf`](report_latex.pdf).
 
-| Trained on | → real INR (Spearman ρ) | p |
+## Result
+
+| Trained on | Spearman rho on real notes | p |
 |---|---|---|
-| synthetic USD (cross-currency) | −0.046 | 0.50 |
+| synthetic USD (cross-currency) | -0.046 | 0.50 |
 | synthetic INR (in-currency) | +0.063 | 0.35 |
 
-The in-currency cell fails too, so this is not about currency-specific
-templates. Two controls make the null result interpretable rather than merely
-disappointing:
+Both are indistinguishable from zero. The in-currency row fails too, so this
+isn't about currency-specific templates.
 
-- **The signal is present.** ImageNet features + ridge, fitted on the same real
-  crops (5-fold CV), reach ρ = **0.582**. The model can't see what is there.
-- **The obvious evaluation would have claimed success.** Cross-set AUROC for the
-  INR model is **0.901**. Decomposed: 0.976 against notes it trained on
-  (leakage), 0.677 against held-out clean notes (provenance), **0.494 within one
-  collection** — chance. A confound probe on file metadata alone separates the
-  two INR sets at AUROC **1.000**; image height by itself gives 0.981.
+Two controls make that result readable:
 
-That decomposition is the real contribution.
+**The signal is there.** ImageNet features plus ridge regression, fitted on the
+same 220 real crops, reach rho = 0.582. The model just can't see it.
 
----
+**A naive evaluation would have looked like a success.** Cross-set AUROC for the
+INR model is 0.901. Split apart, it's 0.976 against notes the model trained on
+(leakage), 0.677 against held-out clean notes (provenance), and 0.494 within a
+single collection, which is chance.
+
+That last decomposition is the main contribution.
 
 ## Setup
 
@@ -32,130 +33,115 @@ That decomposition is the real contribution.
 pip install torch torchvision opencv-python numpy scipy scikit-learn matplotlib pillow
 ```
 
-Edit the four paths at the top of `config.py`.
+### Data
 
-## Run order
+The datasets aren't in this repo. Download them, put them under `data/`, and
+point the four paths at the top of `config.py` at them.
+
+| Key in `config.py` | Dataset | Used for |
+|---|---|---|
+| `damaged_inr` | Meshram, *Spoilt Indian Banknotes* | the real test set |
+| `clean_inr` | Indian denomination-recognition set (mixed condition) | synthesis base, after curation |
+| `clean_usd` | Kaggle US banknote set | synthesis base |
+| `damaged_usd` | your own photos | optional second test set |
+
+A GPU is optional. Training falls back to CPU, just slower.
+
+## Reproducing the results
+
+Each step uses the previous step's output, so run them in order. This is the
+whole path from raw datasets to the numbers in the report.
 
 ```bash
-python scripts/01_inventory.py                              # audit — LOOK at figs/sheet_*.jpg
-python scripts/02_split.py                                  # disjoint manifest (leakage guard)
-python scripts/03_segment.py --splits clean_usd_base clean_usd_eval_clean
-python scripts/03b_confound_probe.py                        # measure the confound, then report it
-python scripts/03c_crop_label.py damaged_inr_eval --limit 220   # crop + label in one pass
-python scripts/03c_crop_label.py clean_inr_base   --limit 200
-python scripts/04_gate.py                                   # ⚠️ GO/NO-GO — look before continuing
-python scripts/05_generate.py --base clean_usd_base
-python scripts/06_train.py clean_usd_base
-python scripts/03d_curate_base.py --split clean_inr_base --max-score 2
-python scripts/05_generate.py --base clean_inr_base_curated
-python scripts/06_train.py clean_inr_base_curated
-python scripts/07_eval.py --runs clean_usd_base clean_inr_base_curated
-python scripts/09_figures.py                                # the two report figures
+python scripts/audit_datasets.py                                 # optional: look at figs/sheet_*.jpg
+python scripts/build_splits.py                                   # disjoint split, guards against leakage
+python scripts/segment_notes.py --splits clean_usd_base clean_usd_eval_clean
+python scripts/measure_confound.py                               # how separable are the sets, ignoring damage?
+python scripts/crop_and_label.py damaged_inr_eval --limit 220    # manual: crop and score by hand
+python scripts/crop_and_label.py clean_inr_base   --limit 200    # manual
+python scripts/realism_check.py                                  # optional: do the fakes look real?
+python scripts/generate_synthetic.py --base clean_usd_base
+python scripts/train_model.py clean_usd_base
+python scripts/curate_bases.py --split clean_inr_base --max-score 2
+python scripts/generate_synthetic.py --base clean_inr_base_curated
+python scripts/train_model.py clean_inr_base_curated
+python scripts/evaluate_model.py --runs clean_usd_base clean_inr_base_curated
+python scripts/make_figures.py
 ```
 
-`08_ablation.py` is **not reportable on this data.** Leave-one-out measures each
-operator's contribution *to transfer*; with transfer at zero the differences are
-noise about zero. It is left in the repo because it runs, not because its output
-means anything here.
+The two steps marked *manual* need a person. `crop_and_label.py` shows each
+photo with a proposed crop; you accept it with one keypress and score the note
+1-5. That is 420 images and it is the bulk of the time. Everything else runs
+unattended. The steps marked *optional* only produce things to look at, and
+skipping them changes no reported number.
 
-### Why 03 splits into three scripts
+`hand_labels.csv` is committed, so the 420 scores behind the reported numbers
+(220 damaged, 143 clean) are on record. You cannot reuse it directly though: the
+crop paths in it are absolute paths from the machine it was made on, and
+`crop_and_label.py` skips any image it already has a row for. To re-run the
+manual steps, move that file aside first.
 
-`03_segment.py` is **only** for sources that are already tight crops of the note
-(the Kaggle USD set: 1774/1774, 0% failure). Otsu cannot isolate a banknote from
-a photo that also contains hands, a desk and a laptop — measured on the clean INR
-set it returned the *whole frame* for the median image (`area_frac` 0.99) while
-reporting "100% ok".
+### What you should get
 
-Two hand-tuned replacements plateaued at 50–70%, and their failures were
-**correlated with damage**: a note crumpled into a ball has no straight edges and
-no 2:1 aspect, so the most damaged notes were exactly the ones being dropped.
-That biases the test set toward less-damaged examples — the confound this project
-exists to measure. So `03c_crop_label.py` has the detector *propose* a quad and a
-human accept it with one keypress. It costs almost nothing, because we only need
-as many cropped damaged notes as we were going to hand-label anyway (~200, not
-5,125).
+| Where | Value |
+|---|---|
+| `evaluate_model.py` output, and `figs/results_matrix.json` | rho = -0.046 (USD), +0.063 (INR) |
+| `measure_confound.py` output, and `figs/confound_probe.json` | Probe A = 1.000 |
+| `figs/fig1_transfer.png` | flat lines in panels A and B, a rising line in C |
 
----
+Your exact numbers will differ, because severity scoring is a judgement call and
+the labels will be yours. What should hold is the shape: both transfer values
+sit at zero while the panel C control stays high.
+
+`run_ablation.py` also exists but isn't reportable here. It measures what each
+damage operator contributes *to transfer*, and with transfer at zero the numbers
+are just noise.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `config.py` | dataset paths and all constants |
+| `damage/` | the five damage operators plus the camera simulation |
+| `note_detector.py` | proposes a crop for a human to confirm |
+| `capture_norm.py` | pushes every crop through one lossy bottleneck |
+| `scripts/` | the pipeline, in the order above |
 
 ## Three things that are easy to get wrong
 
-**1. Leakage.** The clean sets do double duty — synthesis base *and* the clean
-half of the AUROC eval. `02_split.py` enforces a disjoint split and asserts no
-file appears twice. Run it before generating anything.
+**Leakage.** The clean sets do double duty: synthesis base *and* the clean half
+of the evaluation. `build_splits.py` keeps them disjoint. Run it first.
 
-**2. The camera layer matters more than the damage layer.** Real test images are
-phone photos in dark, cluttered rooms; your synthesis base is flat-lit scans.
-Skip the perspective warp, lighting gradients and JPEG artifacts and the model
-learns "even lighting = clean note" — a capture artifact that scores beautifully
-and means nothing. Camera simulation is applied independently of severity by
-design, so lighting can never become a damage cue.
+**The camera layer matters more than the damage layer.** Real test images are
+phone photos in dim, cluttered rooms. The synthesis base is flat-lit scans. Skip
+the perspective warp, lighting and JPEG artifacts, and the model happily learns
+"even lighting = clean note" instead of learning damage.
 
-**3. The gate is real.** `04_gate.py` renders synthetic creases beside real
-damaged notes, shuffled. If you can tell which is which, transfer will not work.
-Switch to a paper reproduction while you still have time.
-
----
-
-## Metrics — and why the primary one changed
-
-**Primary: Spearman ρ**, predicted severity vs hand severity, measured *entirely
-within* the Meshram damaged set.
-**Secondary: within-set AUROC**, hand-score 4–5 as positives against 1–2 as
-negatives — same images, same camera, same resolution.
-
-The original design made cross-set AUROC (real clean vs real damaged) primary.
-On this data that is not trustworthy, and `03b_confound_probe.py` puts a number
-on it: damaged INR is uniformly 1280×768 while clean INR runs to 4160×2340, so
-the two sets are separable **from file metadata alone**, never looking at a
-crease. Probe A uses only features damage cannot influence — width, height,
-file size, bytes-per-pixel — so anything above 0.5 there is pure artifact.
-
-Evaluating inside one collection removes the problem rather than mitigating it:
-the Meshram set spans one soft fold through torn-clean-in-half on its own, and
-there is no capture difference left inside it to exploit. Cross-set AUROC is
-still printed, but never quoted without the Probe A value beside it.
-
-## Label semantics
-
-Severity `S ∈ [0,1]` means **the worst single damage type on this note is at
-level S**. Operators are allocated via a Dirichlet draw normalised so the
-dominant one equals `S` exactly. State this definition in the report — it is
-what your Spearman correlation is implicitly tested against.
-
-Hand labels use 1–5 (`1` pristine … `5` torn through), mapped to `(score−1)/4`.
+**Resolution gives the answer away.** The damaged set is uniformly 1280x768; the
+clean set runs to 4160x2340. A classifier can separate them from file metadata
+alone, without ever looking at a crease, which is why the headline metric is
+measured *within* one collection. `measure_confound.py` puts a number on it.
 
 ## Damage operators
 
-| Operator | Character | Transfer expectation |
+| Operator | What it does | Expected to transfer? |
 |---|---|---|
-| `crease` | geometric + photometric + fiber-break, three components | hardest to fake, most common in reality |
-| `soil`   | low-frequency grime, edge/centre-fold weighted | cheap realism |
-| `tear`   | edge-originating, missing corners | localised, high contrast → likely transfers |
-| `stain`  | liquid blobs + pen strokes | easiest to detect, may contribute less than expected |
-| `fade`   | desaturation, contrast loss, edge softening | no localised cue → likely *hardest* to transfer |
+| `crease` | geometry, shading and fiber-break together | hardest to fake, most common in reality |
+| `soil` | low-frequency grime, worst at edges and folds | cheap realism |
+| `tear` | tears from the edge inward, missing corners | localised and high contrast, probably |
+| `stain` | liquid blobs and pen strokes | easy to spot, may matter less than expected |
+| `fade` | desaturation, contrast loss, softening | no local cue, probably the hardest |
 
-That last column is a prediction, not a result. The ablation tests it.
+The last column is a prediction, not a result.
 
-## What to disclaim in the report
+## Labels
 
-- **The resolution confound, with the measured Probe A number.** Clean and
-  damaged INR were collected by different people at different resolutions.
-  Capture normalisation narrows this; evaluating within a single set is what
-  actually removes it from the headline metric. Say both.
-- **`data/currency` is not a clean set.** It is a denomination-recognition
-  dataset of mixed condition — soiled ₹10s with pen marks and faded ₹20s
-  alongside crisp ₹100s. The synthesis base is the hand-curated subset scored
-  1–2, not the folder as shipped. A base note that is already worn makes its
-  `S=0.0` label a lie, so this had to be filtered by eye.
-- **Automatic segmentation was abandoned for the INR scenes, and why.** Otsu
-  returned the whole frame for the median clean-INR image while reporting
-  success; the replacements failed in a damage-correlated way. Crops are
-  human-confirmed. Report the fraction where the detector's proposal was
-  accepted unchanged (`03c` prints it) — that is the honest automation rate.
-- The hand labels are single-annotator with no measured inter-rater agreement,
-  so Spearman ρ is against *one* person's ordering of severity.
-- Two currencies is evidence, not proof — INR and USD are both cotton-substrate.
-  Polymer notes (AUD, CAD, GBP) do not soften or fuzz; they crease permanently
-  and delaminate. The recipe likely does not transfer there.
-- No acceptance data. Whether a merchant *accepts* a note is a social
-  equilibrium, not a physical property. That remains untested future work.
+Severity `S` runs 0 to 1 and means: *the worst single damage type on this note is
+at level S.* Hand labels use a 1-5 scale (1 pristine, 5 torn through), mapped to
+`(score - 1) / 4` so they line up with the synthetic labels.
+
+## Data
+
+The datasets, generated images, crops and model weights are all gitignored. They
+are reproducible from the scripts above, apart from `hand_labels.csv` and
+`split_manifest.json`, which are kept because they aren't.

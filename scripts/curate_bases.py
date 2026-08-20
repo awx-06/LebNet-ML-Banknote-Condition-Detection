@@ -1,22 +1,3 @@
-"""Phase 1d - build a synthesis base from the notes a human judged clean.
-
-WHY THIS EXISTS
----------------
-`data/currency` is not a clean set. It is an Indian denomination-recognition
-dataset of mixed condition: soiled 10s with pen marks and faded 20s sit
-alongside crisp 100s. That matters because synthesis paints damage of KNOWN
-severity onto a base and labels the result with that severity. If the base note
-is already worn, then an image labelled S=0.0 in fact shows real damage, and
-every label above it is offset by an unknown amount. The regression target
-decouples from what is actually on screen.
-
-There is no automatic test for "is this note clean" that is not just the damage
-model we are trying to validate, so the filter is the human score from
-03c_crop_label.py. Notes scored 1-2 become bases; everything else is dropped.
-
-Report the surviving count. Going from 200 reviewed to ~107 usable is part of
-the method, not an embarrassment - it is why the S=0.0 label means something.
-"""
 import sys, csv, shutil, argparse
 from pathlib import Path
 
@@ -27,7 +8,7 @@ from config import CROPS, ROOT
 def main(split, max_score, suffix):
     labels = ROOT / "hand_labels.csv"
     if not labels.exists():
-        raise SystemExit(f"no {labels} - run 03c_crop_label.py first")
+        raise SystemExit(f"no {labels} - run crop_and_label.py first")
 
     rows = [r for r in csv.DictReader(labels.open(newline="", encoding="utf-8"))
             if r["split"] == split and r["score"] and r["dst"]]
@@ -42,7 +23,7 @@ def main(split, max_score, suffix):
 
     n = 0
     for r in keep:
-        src = Path(r["dst"])
+        src = ROOT / r["dst"]
         if src.exists():
             shutil.copy2(src, out / src.name)
             n += 1

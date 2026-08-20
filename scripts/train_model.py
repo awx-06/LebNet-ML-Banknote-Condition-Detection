@@ -1,19 +1,6 @@
-"""Phase 6 - train the severity regressor.
-
-ResNet18 + sigmoid head + MSE. DO NOT TUNE THIS. The contribution is the
-transfer measurement, not the architecture. A tuned ResNet50 moves your
-numbers a point or two and costs six hours you need for the 2x2.
-
-Write that choice into the report explicitly - "we deliberately did not
-optimise the architecture, as the object of study is the transfer gap" -
-which converts a shortcut into a stated methodological decision.
-"""
 import sys, json, argparse, time, os
 from pathlib import Path
 
-# Must be set before the CUDA allocator initialises. Lets the caching allocator
-# grow a segment instead of demanding one contiguous block, which is what makes
-# an 8 GB laptop card fail a 216 MB request while reporting 6 GB free.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import numpy as np
 import torch, torch.nn as nn
@@ -39,12 +26,6 @@ class SynthSet(Dataset):
         base = [T.Resize((TRAIN_H, TRAIN_W))]
         if train_aug and split == "train":
             if heavy:
-                # The synthetic domain is flat, evenly-lit scans where the note
-                # fills the frame. The real test crops are phone photos with
-                # background bleeding in at the edges, partial notes, hard
-                # shadows and wild white balance. This augmentation attacks
-                # exactly those axes - framing, geometry, colour - so the model
-                # is forced to key on damage rather than on capture conditions.
                 aug = [T.RandomHorizontalFlip(), T.RandomVerticalFlip(),
                        T.RandomApply([T.RandomRotation(12)], p=0.6),
                        T.RandomResizedCrop((TRAIN_H, TRAIN_W), scale=(0.55, 1.0),
@@ -78,19 +59,6 @@ def build():
 def main(tag, epochs=10, bs=32, lr=1e-4, out=None, heavy=False):
     torch.manual_seed(SEED)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    # On Windows every DataLoader worker is a fresh process that re-imports
-    # torch, which is expensive in both time and committed memory - the same
-    # pressure that killed the segmentation pass with "paging file is too
-    # small". On CPU the main process also wants the cores for the actual
-    # convolutions, so fewer loader workers is faster, not slower.
-    # num_workers=0 ON PURPOSE. This machine has a small Windows pagefile, and
-    # DataLoader workers pass collated batches through shared file mappings;
-    # at any worker count > 0 that dies with
-    #   RuntimeError: Couldn't open shared file mapping ... error code 1455
-    # (ERROR_COMMITMENT_LIMIT) - the same commit-limit ceiling that killed the
-    # segmentation pass at 20 processes. It costs almost nothing to load in the
-    # main process here: the crops are 512x256 JPEGs, so a batch decodes in
-    # ~150 ms against a GPU step of comparable length.
     nw = int(os.environ.get("BANKNOTE_WORKERS", "0"))
     pin = dev == "cuda"
     tr = DataLoader(SynthSet(tag, "train", heavy=heavy), bs, shuffle=True,
@@ -144,13 +112,6 @@ def main(tag, epochs=10, bs=32, lr=1e-4, out=None, heavy=False):
 
     (out / "history.json").write_text(json.dumps(history, indent=1))
     print(f"\nbest val MSE {best:.4f} -> {out/'best.pt'}")
-    print("""SANITY: judge this run by val SPEARMAN on synthetic data, not MAE.
-  MAE plateaus near 0.10 by construction and that is not a bug: the label is
-  "the worst single damage type is at level S", and two notes sharing an S can
-  look very different depending on which operator dominates. MSE with a sigmoid
-  head also regresses to the mean at both ends. Expect Spearman > 0.85 and
-  monotonic mean-prediction-per-bin; if RANKING is broken the bug is in the
-  labels, and no amount of transfer analysis will survive it.""")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,3 @@
-"""Phase 0 - audit. Answers two questions that determine the whole pipeline:
-   (1) are notes cropped tight or shot in a scene?  -> do we need segmentation?
-   (2) is the 'clean' set actually clean?           -> is the synthesis base sound?
-Run this FIRST and actually look at the contact sheets."""
 import sys, random
 from collections import Counter
 from pathlib import Path
@@ -23,7 +19,7 @@ def inventory(root, name):
     print(f"root  : {root}")
     print(f"images: {len(files)}")
     if not files:
-        print("  !! nothing found - check the path in config.py")
+        print("  nothing found, check the path in config.py")
         return files
 
     folders = Counter(p.parent.relative_to(Path(root)).as_posix() for p in files)
@@ -72,6 +68,3 @@ if __name__ == "__main__":
     for key, path in RAW.items():
         files = inventory(path, key)
         contact_sheet(files, FIGS / f"sheet_{key}.jpg")
-    print("\nNow OPEN the contact sheets in figs/ and answer:")
-    print("  1. cropped tight, or note-in-a-scene?")
-    print("  2. does the 'clean' set contain visibly worn notes?")

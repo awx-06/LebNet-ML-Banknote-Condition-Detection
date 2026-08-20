@@ -1,49 +1,13 @@
-"""Phase 1c - crop and label in ONE pass.
-
-WHY THIS REPLACED AUTOMATIC SEGMENTATION
-----------------------------------------
-Otsu cannot isolate a banknote from a photo that also contains hands, a desk,
-grass and a laptop. Measured on your data it returned the WHOLE FRAME for the
-median clean-INR image (area_frac 0.99) while cheerfully reporting "100% ok".
-Two hand-tuned replacements plateaued near 50-70%, and their failures were
-correlated with damage - a note crumpled into a ball has no straight edges, so
-the most damaged notes were exactly the ones being dropped. Silently losing
-those biases the test set toward less-damaged examples, which is the confound
-this whole project exists to measure.
-
-The fix costs almost nothing, because we only need as many cropped damaged
-notes as we were going to hand-label anyway (~200, not 5,125). The detector
-proposes a quad, you accept it with a single keypress, and the crop and the
-severity label come out of the same pass.
-
-CONTROLS
---------
-  1..5     score the note and SAVE the crop, then advance
-  s        skip this image (note not visible / unusable) - no crop written
-  click x4 set your own corners, in order around the note, then press 1..5
-  r        clear your clicks and go back to the detector's proposal
-  b        back one image
-  q        quit and save
-
-SEVERITY SCALE - use these anchors, they are what Spearman is measured against
-  1  pristine     crisp, flat, no folds, no soiling
-  2  light        soft folds, slight limpness, still clean
-  3  moderate     clear creases, visible soiling or edge wear
-  4  heavy        deep creases, heavy soil/stains, small tears or lost corners
-  5  severe       torn through, pieces missing, crumpled, barely intact
-
-Scores map to severity (score-1)/4 in [0,1] to match the synthetic label.
-The clean synthesis base is drawn from notes you score 1 or 2.
-"""
 import sys, csv, json, argparse, hashlib
+from collections import Counter
 from pathlib import Path
 import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config import CROPS, SPLIT_MANIFEST, NOTE_W, NOTE_H, ROOT
-from detect import propose, warp, order_quad
-from imgnorm import normalise_capture
+from note_detector import propose, warp, order_quad
+from capture_norm import normalise_capture
 
 LABELS = ROOT / "hand_labels.csv"
 DISP_W, DISP_H = 1150, 720
@@ -68,22 +32,15 @@ def save_rows(rows):
 
 
 def imread_fast(path, max_w=1600):
-    """Decode at reduced scale. The crop is warped to 512x256 and then squeezed
-    through a 256x128 bottleneck by normalise_capture, so decoding a 4160px
-    original at full resolution buys nothing and costs a second per image on a
-    OneDrive-backed folder - which is the difference between a tool that feels
-    instant and one that is painful to sit through for 400 images."""
-    for flag, div in ((cv2.IMREAD_REDUCED_COLOR_8, 8), (cv2.IMREAD_REDUCED_COLOR_4, 4),
-                      (cv2.IMREAD_REDUCED_COLOR_2, 2)):
+    for flag in (cv2.IMREAD_REDUCED_COLOR_8, cv2.IMREAD_REDUCED_COLOR_4,
+                 cv2.IMREAD_REDUCED_COLOR_2):
         probe = cv2.imread(path, flag)
         if probe is not None and probe.shape[1] >= max_w:
             return probe
     return cv2.imread(path)
 
 
-def dst_name(src, split):
-    """Stable across sessions. Using the loop index would collide on resume,
-    because `todo` shrinks and the index restarts at zero."""
+def dst_name(src):
     h = hashlib.md5(src.encode("utf-8")).hexdigest()[:8]
     return f"{Path(src).stem}_{h}.jpg"
 
@@ -195,9 +152,10 @@ def main(split, limit):
                     continue
                 crop = warp(img, q, NOTE_W, NOTE_H)
                 crop = normalise_capture(crop)
-                dst = out_dir / dst_name(src, split)
+                dst = out_dir / dst_name(src)
                 cv2.imwrite(str(dst), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
-                rows[src] = dict(split=split, src=src, dst=str(dst), score=score,
+                rows[src] = dict(split=split, src=src,
+                                 dst=dst.relative_to(ROOT).as_posix(), score=score,
                                  quad=json.dumps(order_quad(q).tolist()), mode=mode)
                 save_rows(rows); i += 1
                 break
@@ -208,8 +166,7 @@ def main(split, limit):
     print(f"\n{split}: {len(scored)} scored, "
           f"{sum(1 for r in rows.values() if r['split']==split and r['mode']=='skip')} skipped")
     if scored:
-        import collections
-        c = collections.Counter(int(r["score"]) for r in scored)
+        c = Counter(int(r["score"]) for r in scored)
         print("  score histogram: " + "  ".join(f"{k}:{c.get(k,0)}" for k in range(1, 6)))
         acc = sum(1 for r in scored if r["mode"] == "proposal")
         print(f"  detector proposal accepted on {acc}/{len(scored)} "

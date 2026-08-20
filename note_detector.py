@@ -1,15 +1,3 @@
-"""Note detector used to PROPOSE a crop for the human to confirm.
-
-This is deliberately tuned for recall, not precision. It is never trusted on
-its own - 03c_crop_label.py shows its proposal and a person accepts it with one
-keypress or drags a better quad. Two earlier attempts at a fully automatic
-detector plateaued around 50-70% on these scenes, and more importantly their
-failures were CORRELATED WITH DAMAGE: a note crumpled into a ball has no
-straight edges and no 2:1 aspect, so exactly the most damaged notes were the
-ones that got dropped. Silently losing those biases the test set toward
-less-damaged examples, which is the confound this project exists to measure.
-So the detector proposes and a human disposes.
-"""
 import cv2
 import numpy as np
 
@@ -74,7 +62,6 @@ def _score(c, shape, hsv):
 
 
 def propose(img):
-    """Return a 4x2 float32 quad in FULL-RESOLUTION image coordinates, or None."""
     h, w = img.shape[:2]
     sc = WORK_W / w
     small = cv2.resize(img, (WORK_W, max(2, int(h * sc))))
@@ -94,18 +81,15 @@ def propose(img):
 
 
 def order_quad(pts):
-    """Order 4 points as [top-left, top-right, bottom-right, bottom-left] going
-    clockwise, and rotate so the LONG edge maps to the output width - otherwise
-    a note clicked starting from a short side comes out portrait and stretched."""
     pts = np.asarray(pts, np.float32).reshape(4, 2)
     c = pts.mean(0)
     ang = np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0])
-    pts = pts[np.argsort(ang)]                       # clockwise (y grows down)
-    start = int(np.argmin(pts.sum(1)))               # top-left-most
+    pts = pts[np.argsort(ang)]
+    start = int(np.argmin(pts.sum(1)))
     pts = np.roll(pts, -start, axis=0)
     e01 = np.linalg.norm(pts[1] - pts[0])
     e12 = np.linalg.norm(pts[2] - pts[1])
-    if e01 < e12:                                    # long edge must be the width
+    if e01 < e12:
         pts = np.roll(pts, -1, axis=0)
     return pts.astype(np.float32)
 

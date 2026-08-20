@@ -1,13 +1,3 @@
-"""Phase 5 - generate the synthetic training set.
-
-Labels come free by construction: sample a target severity S, allocate it
-randomly across operators, apply, label the result S. This is the entire
-reason synthesis beats collection - CONTINUOUS labels at zero annotation
-cost, where a human labeller would give you three noisy buckets.
-
-`--disable OP` is the ablation hook: generates a set with one operator
-switched off so 08_ablation.py can measure that operator's contribution.
-"""
 import sys, json, argparse
 from pathlib import Path
 from multiprocessing import Pool
@@ -38,7 +28,7 @@ def generate(base_split, tag, n, disable=None):
 
     bases = sorted((CROPS / base_split).glob("*.jpg"))
     if not bases:
-        raise SystemExit(f"no crops in {CROPS/base_split} - run 03_segment.py")
+        raise SystemExit(f"no crops in {CROPS/base_split} - run segment_notes.py")
 
     rng = np.random.default_rng(SEED)
     n_clean = int(n * CLEAN_FRACTION)
@@ -48,9 +38,6 @@ def generate(base_split, tag, n, disable=None):
     jobs = [(i, bases[int(rng.integers(len(bases)))], float(sevs[i]),
              enabled, str(out_dir), SEED + i * 7919) for i in range(n)]
 
-    # capped, not Pool(). Every Windows worker re-imports OpenCV and commits a
-    # large slab of virtual memory; the default worker count killed the
-    # segmentation pass with "paging file is too small".
     with Pool(processes=6) as pool:
         recs = [r for r in pool.map(worker, jobs, chunksize=24) if r]
 
